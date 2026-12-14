@@ -5,17 +5,225 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
-      - name: Unzip project
-        run: |
-          find . -maxdepth 3 -name "*.zip" -exec unzip -o {} -x ".github/*" \;
-          test -f build.gradle
       - uses: actions/setup-java@v6
         with:
           java-version: '17'
           distribution: 'temurin'
+      - name: Setup Project
+        run: |
+          mkdir -p "$ANDROID_HOME/licenses"
+          printf "\n24333f8a63b6825ea9c5514f83c2829b004d1fee" > "$ANDROID_HOME/licenses/android-sdk-license"
+          python3 - << 'EOF'
+          import os, struct, zlib
+          os.makedirs("app/src/main/java/com/swipexcloud/app", exist_ok=True)
+          os.makedirs("app/src/main/assets", exist_ok=True)
+          os.makedirs("app/src/main/res/mipmap-hdpi", exist_ok=True)
+
+          with open("settings.gradle", "w") as f:
+            f.write('pluginManagement {\n  repositories {\n    google()\n    mavenCentral()\n    gradlePluginPortal()\n  }\n}\ndependencyResolutionManagement {\n  repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)\n  repositories {\n    google()\n    mavenCentral()\n  }\n}\nrootProject.name = "SwipeXCloud"\ninclude ":app"\n')
+
+          with open("build.gradle", "w") as f:
+            f.write('plugins {\n  id "com.android.application" version "8.5.2" apply false\n}\n')
+
+          with open("gradle.properties", "w") as f:
+            f.write("org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8\nandroid.useAndroidX=false\nandroid.nonTransitiveRClass=true\n")
+
+          with open("app/build.gradle", "w") as f:
+            f.write('plugins {\n  id "com.android.application"\n}\nandroid {\n  namespace "com.swipexcloud.app"\n  compileSdk 34\n  defaultConfig {\n    applicationId "com.swipexcloud.app"\n    minSdk 24\n    targetSdk 34\n    versionCode 1\n    versionName "1.0"\n  }\n  compileOptions {\n    sourceCompatibility JavaVersion.VERSION_17\n    targetCompatibility JavaVersion.VERSION_17\n  }\n}\n')
+
+          with open("app/src/main/AndroidManifest.xml", "w") as f:
+            f.write('''<?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+            <uses-permission android:name="android.permission.INTERNET" />
+            <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+            <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+            <application android:hardwareAccelerated="true" android:icon="@mipmap/ic_launcher" android:label="SwipeXCloud" android:theme="@android:style/Theme.NoTitleBar.Fullscreen">
+              <activity android:name=".MainActivity" android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout" android:exported="true" android:launchMode="singleTask" android:screenOrientation="sensorLandscape">
+                <intent-filter>
+                  <action android:name="android.intent.action.MAIN" />
+                  <category android:name="android.intent.category.LAUNCHER" />
+                </intent-filter>
+              </activity>
+            </application>
+          </manifest>''')
+
+          with open("app/src/main/java/com/swipexcloud/app/MainActivity.java", "w") as f:
+            f.write('''package com.swipexcloud.app;
+          import android.annotation.SuppressLint;
+          import android.app.Activity;
+          import android.graphics.Bitmap;
+          import android.graphics.Color;
+          import android.os.Build;
+          import android.os.Bundle;
+          import android.view.View;
+          import android.view.WindowInsets;
+          import android.view.WindowInsetsController;
+          import android.view.WindowManager;
+          import android.webkit.CookieManager;
+          import android.webkit.PermissionRequest;
+          import android.webkit.WebChromeClient;
+          import android.webkit.WebResourceRequest;
+          import android.webkit.WebSettings;
+          import android.webkit.WebView;
+          import android.webkit.WebViewClient;
+          import java.io.BufferedReader;
+          import java.io.InputStreamReader;
+          import java.nio.charset.StandardCharsets;
+
+          public class MainActivity extends Activity {
+            private WebView webView;
+            private String js = "";
+
+            @SuppressLint("SetJavaScriptEnabled")
+            @Override
+            protected void onCreate(Bundle b) {
+              super.onCreate(b);
+              getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+              if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                WindowManager.LayoutParams lp = getWindow().getAttributes();
+                lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+                getWindow().setAttributes(lp);
+              }
+              try (BufferedReader r = new BufferedReader(new InputStreamReader(getAssets().open("controller.js"), StandardCharsets.UTF_8))) {
+                StringBuilder sb = new StringBuilder();
+                String l;
+                while ((l = r.readLine()) != null) sb.append(l).append('\\n');
+                js = sb.toString();
+              } catch (Exception ignored) {}
+
+              webView = new WebView(this);
+              webView.setBackgroundColor(Color.BLACK);
+              setContentView(webView);
+              WebSettings s = webView.getSettings();
+              s.setJavaScriptEnabled(true);
+              s.setDomStorageEnabled(true);
+              s.setDatabaseEnabled(true);
+              s.setMediaPlaybackRequiresUserGesture(false);
+              s.setUseWideViewPort(true);
+              s.setLoadWithOverviewMode(true);
+              String ua = s.getUserAgentString();
+              if (ua != null) s.setUserAgentString(ua.replace("; wv", "").replace("Version/4.0 ", ""));
+              CookieManager.getInstance().setAcceptCookie(true);
+              CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true);
+
+              webView.setWebChromeClient(new WebChromeClient() {
+                @Override public void onPermissionRequest(PermissionRequest r) { runOnUiThread(() -> r.grant(r.getResources())); }
+              });
+              webView.setWebViewClient(new WebViewClient() {
+                @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) { return false; }
+                @Override public void onPageStarted(WebView v, String u, Bitmap f) { inject(v, u); }
+                @Override public void onPageFinished(WebView v, String u) { inject(v, u); }
+              });
+              hideBars();
+              webView.loadUrl("https://www.xbox.com/en-IN/play");
+            }
+
+            private void inject(WebView v, String u) {
+              if (u != null && u.contains("xbox.com") && !js.isEmpty()) v.evaluateJavascript(js, null);
+            }
+
+            private void hideBars() {
+              if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                WindowInsetsController c = getWindow().getInsetsController();
+                if (c != null) {
+                  c.hide(WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars());
+                  c.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                }
+              } else {
+                getWindow().getDecorView().setSystemUiVisibility(5894);
+              }
+            }
+
+            @Override public void onWindowFocusChanged(boolean f) { super.onWindowFocusChanged(f); if (f) hideBars(); }
+            @Override public void onBackPressed() { if (webView != null && webView.canGoBack()) webView.goBack(); else super.onBackPressed(); }
+          }''')
+
+          with open("app/src/main/assets/controller.js", "w") as f:
+            f.write('''(function(){
+            if(window.__SXC){if(window.__SXC_UI)window.__SXC_UI();return;}
+            window.__SXC=true;
+            try{const n=()=>Promise.resolve();Element.prototype.requestFullscreen=n;Element.prototype.webkitRequestFullscreen=n;}catch(e){}
+            const btns=Array.from({length:17},()=>({pressed:false,touched:false,value:0}));
+            const gp={id:'Xbox 360 Controller (XInput STANDARD GAMEPAD)',index:0,connected:true,mapping:'standard',timestamp:performance.now(),axes:[0,0,0,0],buttons:btns};
+            const setB=(i,d)=>{if(btns[i]){btns[i].pressed=btns[i].touched=d;btns[i].value=d?1:0;gp.timestamp=performance.now();}};
+            const setL=(x,y)=>{gp.axes[0]=x;gp.axes[1]=y;gp.timestamp=performance.now();};
+            const setR=(x,y)=>{gp.axes[2]=x;gp.axes[3]=y;gp.timestamp=performance.now();};
+            const nat=navigator.getGamepads?navigator.getGamepads.bind(navigator):()=>[];
+            const getG=()=>{const r=nat()||[],o=[gp,null,null,null];for(let i=0;i<r.length&&i<3;i++)if(r[i])o[i+1]=r[i];return o;};
+            try{Object.defineProperty(Navigator.prototype,'getGamepads',{configurable:true,value:getG});}catch(e){}
+            try{Object.defineProperty(navigator,'getGamepads',{configurable:true,value:getG});}catch(e){}
+            let sens=parseFloat(localStorage.getItem('sxc_s')||'1.4'),inv=localStorage.getItem('sxc_i')==='1',op=parseFloat(localStorage.getItem('sxc_o')||'0.55'),on=false;
+            let lid=null,lx=0,ly=0,lt=0,trx=0,try_=0,crx=0,cry=0;
+            const cl=(v,a,b)=>v<a?a:(v>b?b:v);
+            (function loop(){
+              if(on){
+                if(lid!==null){
+                  if(performance.now()-lt>40){trx*=0.45;try_*=0.45;if(Math.abs(trx)<0.02)trx=0;if(Math.abs(try_)<0.02)try_=0;}
+                  crx+=(trx-crx)*0.7;cry+=(try_-cry)*0.7;
+                  setR(Math.abs(crx)<0.01?0:crx,Math.abs(cry)<0.01?0:cry);
+                }else if(crx||cry){crx=cry=trx=try_=0;setR(0,0);}
+              }
+              requestAnimationFrame(loop);
+            })();
+            function ui(){
+              if(!document.body||document.getElementById('sxc-bar'))return;
+              const st=document.createElement('style');
+              st.textContent='#sxc-bar{position:fixed;top:6px;left:50%;transform:translateX(-50%);z-index:2147483647;display:flex;gap:6px;user-select:none;touch-action:none}.sxc-p{background:rgba(15,20,30,.78);color:#fff;border:1px solid rgba(255,255,255,.35);border-radius:16px;padding:5px 11px;font:600 12px/1 sans-serif}.sxc-p.on{background:rgba(16,124,16,.92);border-color:#7ee787}#sxc-l{position:fixed;inset:0;z-index:2147483640;pointer-events:none;user-select:none;touch-action:none;display:none}#sxc-l.on{display:block}#sxc-lk{position:fixed;top:40px;right:0;bottom:0;left:42%;pointer-events:auto;touch-action:none;z-index:1}.sxc-b{position:fixed;z-index:5;pointer-events:auto;touch-action:none;display:flex;align-items:center;justify-content:center;border-radius:50%;background:rgba(20,24,34,.55);border:2px solid rgba(255,255,255,.5);color:#fff;font:700 14px/1 sans-serif}.sxc-b.r{border-radius:12px;font-size:12px}.sxc-b.dn{background:rgba(16,180,70,.85);transform:scale(.93)}#sxc-sb{position:fixed;left:28px;bottom:24px;width:130px;height:130px;border-radius:50%;background:rgba(255,255,255,.1);border:2px solid rgba(255,255,255,.35);z-index:5;pointer-events:auto;touch-action:none}#sxc-sn{position:absolute;left:50%;top:50%;width:52px;height:52px;margin:-26px 0 0 -26px;border-radius:50%;background:rgba(255,255,255,.55);border:2px solid #fff;pointer-events:none}#sxc-cfg{position:fixed;top:44px;left:50%;transform:translateX(-50%);z-index:2147483647;background:rgba(12,16,24,.95);border:1px solid rgba(255,255,255,.3);border-radius:14px;padding:12px 16px;color:#fff;font:500 13px sans-serif;display:none;min-width:230px}#sxc-cfg.on{display:block}.sxc-r{display:flex;justify-content:space-between;align-items:center;margin:8px 0}.sxc-m{background:rgba(255,255,255,.18);color:#fff;border:1px solid rgba(255,255,255,.35);border-radius:8px;padding:4px 10px;font-weight:700}';
+              document.head.appendChild(st);
+              const bar=document.createElement('div');bar.id='sxc-bar';
+              const tg=document.createElement('div');tg.className='sxc-p';tg.textContent='🎮 Controls: OFF';
+              const ex=document.createElement('div');ex.style.cssText='display:none;gap:6px';
+              const topB=(t,i)=>{const p=document.createElement('div');p.className='sxc-p';p.textContent=t;p.ontouchstart=e=>{e.preventDefault();p.classList.add('on');setB(i,true);};p.ontouchend=p.ontouchcancel=e=>{e.preventDefault();p.classList.remove('on');setB(i,false);};return p;};
+              const gr=document.createElement('div');gr.className='sxc-p';gr.textContent='⚙️';
+              ex.append(topB('VIEW',8),topB('XBOX',16),topB('MENU',9),gr);
+              bar.append(tg,ex);
+              const lyEl=document.createElement('div');lyEl.id='sxc-l';lyEl.style.opacity=op;
+              const lk=document.createElement('div');lk.id='sxc-lk';
+              lk.ontouchstart=e=>{e.preventDefault();if(lid===null&&e.changedTouches[0]){const t=e.changedTouches[0];lid=t.identifier;lx=t.clientX;ly=t.clientY;lt=performance.now();}};
+              lk.ontouchmove=e=>{e.preventDefault();for(const t of e.changedTouches)if(t.identifier===lid){const n=performance.now(),dt=Math.max(8,n-lt);trx=cl(((t.clientX-lx)/dt)*16.67*0.05*sens,-1,1);try_=cl(((t.clientY-ly)/dt)*16.67*0.05*sens*(inv?-1:1),-1,1);lx=t.clientX;ly=t.clientY;lt=n;}};
+              lk.ontouchend=lk.ontouchcancel=e=>{e.preventDefault();for(const t of e.changedTouches)if(t.identifier===lid){lid=null;trx=try_=crx=cry=0;setR(0,0);}};
+              lyEl.appendChild(lk);
+              const btn=(t,i,c,r)=>{const d=document.createElement('div');d.className='sxc-b'+(r?' r':'');d.textContent=t;Object.assign(d.style,c);const s=new Set();d.ontouchstart=e=>{e.preventDefault();e.stopPropagation();for(const x of e.changedTouches)s.add(x.identifier);d.classList.add('dn');setB(i,true);};d.ontouchend=d.ontouchcancel=e=>{e.preventDefault();e.stopPropagation();for(const x of e.changedTouches)s.delete(x.identifier);if(!s.size){d.classList.remove('dn');setB(i,false);}};return d;};
+              const sb=document.createElement('div');sb.id='sxc-sb';const sn=document.createElement('div');sn.id='sxc-sn';sb.appendChild(sn);
+              let sid=null;const mv=(x,y)=>{const r=sb.getBoundingClientRect();let dx=x-(r.left+r.width/2),dy=y-(r.top+r.height/2),d=Math.hypot(dx,dy);if(d>46){dx=dx/d*46;dy=dy/d*46;}sn.style.transform=`translate(${dx}px,${dy}px)`;setL(dx/46,dy/46);};
+              sb.ontouchstart=e=>{e.preventDefault();e.stopPropagation();if(sid===null&&e.changedTouches[0]){sid=e.changedTouches[0].identifier;mv(e.changedTouches[0].clientX,e.changedTouches[0].clientY);}};
+              sb.ontouchmove=e=>{e.preventDefault();e.stopPropagation();for(const t of e.changedTouches)if(t.identifier===sid)mv(t.clientX,t.clientY);};
+              sb.ontouchend=sb.ontouchcancel=e=>{e.preventDefault();e.stopPropagation();for(const t of e.changedTouches)if(t.identifier===sid){sid=null;sn.style.transform='translate(0,0)';setL(0,0);}};
+              lyEl.append(sb,
+                btn('LT',6,{left:'22px',top:'46px',width:'66px',height:'40px'},1),btn('LB',4,{left:'96px',top:'46px',width:'60px',height:'40px'},1),btn('L3',10,{left:'168px',bottom:'18px',width:'42px',height:'42px',fontSize:'12px'},0),
+                btn('▲',12,{left:'188px',bottom:'118px',width:'36px',height:'36px'},1),btn('▼',13,{left:'188px',bottom:'66px',width:'36px',height:'36px'},1),btn('◀',14,{left:'154px',bottom:'92px',width:'36px',height:'36px'},1),btn('▶',15,{left:'222px',bottom:'92px',width:'36px',height:'36px'},1),
+                btn('RT',7,{right:'22px',top:'46px',width:'66px',height:'40px'},1),btn('RB',5,{right:'96px',top:'46px',width:'60px',height:'40px'},1),btn('R3',11,{right:'172px',bottom:'18px',width:'42px',height:'42px',fontSize:'12px'},0),
+                btn('Y',3,{right:'76px',bottom:'128px',width:'52px',height:'52px',borderColor:'#f5c542'},0),btn('X',2,{right:'130px',bottom:'76px',width:'52px',height:'52px',borderColor:'#4ea1ff'},0),
+                btn('B',1,{right:'22px',bottom:'76px',width:'52px',height:'52px',borderColor:'#ff5c5c'},0),btn('A',0,{right:'76px',bottom:'24px',width:'52px',height:'52px',borderColor:'#4cd964'},0)
+              );
+              const cfg=document.createElement('div');cfg.id='sxc-cfg';
+              cfg.innerHTML='<div style="font-weight:700">Swipe Camera Settings</div><div class="sxc-r"><span>Speed: <b id="s-v">'+sens.toFixed(1)+'</b></span><div><button class="sxc-m" id="s-d">-</button> <button class="sxc-m" id="s-u">+</button></div></div><div class="sxc-r"><span>Opacity: <b id="o-v">'+Math.round(op*100)+'%</b></span><div><button class="sxc-m" id="o-d">-</button> <button class="sxc-m" id="o-u">+</button></div></div><div class="sxc-r"><span>Invert Y</span><button class="sxc-m" id="i-b">'+(inv?'ON':'OFF')+'</button></div>';
+              tg.onclick=()=>{on=!on;lyEl.classList.toggle('on',on);tg.classList.toggle('on',on);tg.textContent=on?'🎮 ON':'🎮 Controls: OFF';ex.style.display=on?'flex':'none';if(!on){cfg.classList.remove('on');setL(0,0);setR(0,0);}else{try{const e=new Event('gamepadconnected');Object.defineProperty(e,'gamepad',{value:gp});window.dispatchEvent(e);}catch(x){}}};
+              gr.onclick=()=>cfg.classList.toggle('on');
+              document.body.append(lyEl,bar,cfg);
+              cfg.querySelector('#s-d').onclick=()=>{sens=cl(Math.round((sens-.2)*10)/10,.4,4);cfg.querySelector('#s-v').textContent=sens.toFixed(1);localStorage.setItem('sxc_s',sens);};
+              cfg.querySelector('#s-u').onclick=()=>{sens=cl(Math.round((sens+.2)*10)/10,.4,4);cfg.querySelector('#s-v').textContent=sens.toFixed(1);localStorage.setItem('sxc_s',sens);};
+              cfg.querySelector('#o-d').onclick=()=>{op=cl(Math.round((op-.1)*10)/10,.2,1);lyEl.style.opacity=op;cfg.querySelector('#o-v').textContent=Math.round(op*100)+'%';localStorage.setItem('sxc_o',op);};
+              cfg.querySelector('#o-u').onclick=()=>{op=cl(Math.round((op+.1)*10)/10,.2,1);lyEl.style.opacity=op;cfg.querySelector('#o-v').textContent=Math.round(op*100)+'%';localStorage.setItem('sxc_o',op);};
+              cfg.querySelector('#i-b').onclick=()=>{inv=!inv;cfg.querySelector('#i-b').textContent=inv?'ON':'OFF';localStorage.setItem('sxc_i',inv?'1':'0');};
+            }
+            window.__SXC_UI=ui;ui();setInterval(ui,2000);
+          })();''')
+
+          raw = bytearray()
+          for y in range(48):
+            raw.append(0)
+            for x in range(48):
+              d = ((x - 24)**2 + (y - 24)**2)**0.5
+              raw.extend((16, 124, 16, 255) if d < 16 else (15, 20, 30, 255))
+          def chunk(t, d):
+            return struct.pack("!I", len(d)) + t + d + struct.pack("!I", zlib.crc32(t + d) & 0xffffffff)
+          png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack("!IIBBBBB", 48, 48, 8, 6, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(bytes(raw))) + chunk(b"IEND", b"")
+          with open("app/src/main/res/mipmap-hdpi/ic_launcher.png", "wb") as f:
+            f.write(png)
+          EOF
       - name: Build APK
         run: |
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true
           curl -fsSL https://services.gradle.org/distributions/gradle-8.7-bin.zip -o /tmp/gradle.zip
           unzip -q /tmp/gradle.zip -d /tmp
           /tmp/gradle-8.7/bin/gradle assembleDebug --no-daemon
